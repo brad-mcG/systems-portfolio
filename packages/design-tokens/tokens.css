@@ -1,0 +1,100 @@
+/* DESIGN TOKENS — dark default, light via [data-theme='light'].
+   Semantic color roles, a motion scale, and typography primitives. Every value
+   used by the UI is named here; components reference the variables, never raw
+   hex or raw milliseconds. */
+
+:root,
+[data-theme='dark'] {
+  /* Surfaces: three background tiers for elevation (base -> raised -> inset). */
+  --bg: #0b0b0c;
+  --bg-raised: #141416;
+  --bg-inset: #1c1c1f;
+
+  /* Ink: three text tiers. --ink-faint is the low-emphasis / pending register;
+     all three clear WCAG AA (>= 4.5:1) on --bg and --bg-raised. */
+  --ink: #f2f2f0;
+  --ink-dim: #a6a6a0;
+  --ink-faint: #828279;
+
+  /* One meaning per color. --accent is actions + emphasis ONLY, never decoration. */
+  --accent: #ff7a00;
+  --accent-ink: #0b0b0c;
+
+  /* Status roles, each with exactly one job. --warn is the single "needs attention"
+     signal and is used for nothing else. */
+  --warn: #ffb020;
+  --ok: #3fb950;
+  --danger: #f85149;
+
+  --border: #2a2a2e;
+}
+
+[data-theme='light'] {
+  --bg: #faf9f7;
+  --bg-raised: #ffffff;
+  --bg-inset: #f0efec;
+
+  --ink: #17171a;
+  --ink-dim: #55554f;
+  --ink-faint: #727268; /* WCAG AA (>= 4.5:1) on --bg / --bg-raised */
+
+  --accent: #e06a00;
+  --accent-ink: #ffffff;
+
+  /* --warn darkened to clear AA on the light surfaces. */
+  --warn: #946000;
+  --ok: #1a7f37;
+  --danger: #cf222e;
+
+  --border: #dddbd6;
+}
+
+:root {
+  /* Motion scale (ux-feel): no bounce anywhere; the primary confirm action never
+     animates. Durations rise with the scope of the change; easings are all
+     ease-out or ease-in-out — nothing overshoots. */
+  --motion-instant: 70ms cubic-bezier(0.2, 0, 0.38, 0.9); /* hover/press feedback */
+  --motion-micro: 130ms cubic-bezier(0, 0, 0.38, 0.9); /* small in-place changes */
+  --motion-local: 240ms cubic-bezier(0.2, 0, 0.38, 0.9); /* a region reflowing */
+  --motion-screen: 300ms cubic-bezier(0.2, 0, 0, 1); /* full-screen transitions */
+  --motion-exit: 100ms cubic-bezier(0.2, 0, 1, 0.9); /* dismissals — quick out */
+  --motion-settle: 500ms cubic-bezier(0.4, 0.14, 0.3, 1); /* milestone only */
+
+  /* Type: data-dense but with a 16px floor for readability; tabular numerals
+     wherever money or aligned figures appear. */
+  --font-ui: 'Inter var', system-ui, sans-serif;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+
+  --row-h: 46px; /* one density mode for list rows */
+  --touch-min: 48px; /* generous touch-target floor */
+  --radius: 6px;
+  --radius-lg: 10px;
+}
+
+/* Reduced motion: collapse everything to near-instant, keep only the tiniest
+   linear fades so state changes are still perceptible without movement. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-instant: 0ms;
+    --motion-micro: 80ms linear;
+    --motion-local: 100ms linear;
+    --motion-screen: 100ms linear;
+    --motion-exit: 60ms linear;
+    --motion-settle: 100ms linear;
+  }
+}
+
+/* Money and aligned figures: tabular numerals so digits line up column-to-column,
+   right-aligned for scanning. */
+.money {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Low-emphasis "pending" register — clears to full --ink on a human action. */
+.muted {
+  color: var(--ink-faint);
+}

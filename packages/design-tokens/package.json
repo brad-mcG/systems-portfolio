@@ -1,0 +1,9 @@
+{
+  "name": "@portfolio/design-tokens",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A CSS custom-property design system: light/dark semantic color roles with one-meaning-per-color discipline, a motion duration/easing scale with reduced-motion handling, and tabular-numeric money styling.",
+  "exports": {
+    "./tokens.css": "./tokens.css"
+  }
+}

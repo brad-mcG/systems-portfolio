@@ -1,0 +1,19 @@
+{
+  "name": "@portfolio/llm-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A single, testable choke point for LLM calls: enforced prompt-caching layout, config-driven routing, cost telemetry, spend guard, and a silent-invalidator alarm.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./example-config": "./src/example-config.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

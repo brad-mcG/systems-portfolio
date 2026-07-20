@@ -1,0 +1,18 @@
+{
+  "name": "systems-portfolio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Selected standalone systems extracted from a production TypeScript SaaS.",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}
