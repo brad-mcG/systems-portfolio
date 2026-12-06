@@ -2,7 +2,7 @@
   "name": "systems-portfolio",
   "version": "1.0.0",
   "private": true,
-  "description": "Selected standalone systems extracted from a production TypeScript SaaS.",
+  "description": "Selected standalone systems extracted from Trestle, a TypeScript product I built alone by directing AI coding agents and hosted from July to November 2026.",
   "type": "module",
   "workspaces": [
     "packages/*"

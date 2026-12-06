@@ -51,8 +51,8 @@
 
 :root {
   /* Motion scale (ux-feel): no bounce anywhere; the primary confirm action never
-     animates. Durations rise with the scope of the change; easings are all
-     ease-out or ease-in-out — nothing overshoots. */
+     animates. Durations rise with the scope of the change. No easing overshoots:
+     every curve stays between its start and end values. */
   --motion-instant: 70ms cubic-bezier(0.2, 0, 0.38, 0.9); /* hover/press feedback */
   --motion-micro: 130ms cubic-bezier(0, 0, 0.38, 0.9); /* small in-place changes */
   --motion-local: 240ms cubic-bezier(0.2, 0, 0.38, 0.9); /* a region reflowing */
