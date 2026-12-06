@@ -25,6 +25,7 @@
 export type CacheControl = { type: 'ephemeral' };
 
 export interface Usage {
+  /** the uncached part of the prompt only; cache reads and writes are counted below */
   input_tokens: number;
   output_tokens: number;
   /** tokens served from cache this call (priced at ~0.1x base input) */
@@ -80,13 +81,14 @@ export interface StageRoute {
   model: string;
   /** reasoning-effort hint, forwarded to output_config when set */
   effort?: 'low' | 'medium' | 'high';
-  /** non-interactive stage: priced at the batch rate and hard-stopped first */
-  batch?: boolean;
 }
 
 export interface SpendConfig {
   monthlyCeilingUsd: number;
-  /** when the ceiling is hit, halt non-interactive stages first (default true) */
+  /**
+   * when the ceiling is hit, halt non-interactive stages (default true). Nothing
+   * else is ever halted, so `false` switches the guard off altogether.
+   */
   hardStopNonInteractiveFirst?: boolean;
 }
 
@@ -96,9 +98,16 @@ export interface GatewayConfig {
   spend: SpendConfig;
   /** stages safe to hard-stop first under spend pressure (background work) */
   nonInteractiveStages?: Stage[];
-  /** vendor $/MTok table; defaults to DEFAULT_PRICING */
+  /**
+   * vendor $/MTok table; defaults to DEFAULT_PRICING. Every routed model must be
+   * on it: createGateway throws for a route whose model has no price.
+   */
   pricing?: Record<string, ModelPricing>;
-  /** min prefix size (input tokens) worth caching; below it a zero read is fine */
+  /**
+   * prompt size above which a stage is expected to read from cache, counted over
+   * the whole prompt (uncached + cache-read + cache-write tokens); at or below
+   * it a zero read is fine
+   */
   cacheMinPrefixTokens?: number;
   /** consecutive zero-read calls on a cacheable stage before the alarm fires */
   zeroReadAlertAfterNCalls?: number;
@@ -190,12 +199,20 @@ export const DEFAULT_PRICING: Record<string, ModelPricing> = {
   'claude-haiku-4-5': { in: 1, out: 5, cacheRead: 0.1, cacheWrite: 1.25 },
 };
 
-/** Batch-lane discount for non-interactive stages (typically 50% off). */
+/** What the vendor charges for work sent through its batch API (typically 50% off). */
 export const BATCH_DISCOUNT = 0.5;
 
 /**
- * Cost of one call. When `batch`, price at the batch rate so the spend guard's
- * cost model is not 2x high. Unknown models cost 0 (add them to the sheet).
+ * Cost of one call, from its usage.
+ *
+ * Pass `batch` only for usage that came back from the vendor's batch API, which
+ * is a separate, asynchronous endpoint. The gateway never passes it: `run` makes
+ * one ordinary call and that call is billed at the full rate. Pricing it at the
+ * batch rate would report half the real spend to the spend guard.
+ *
+ * A model that is not on the sheet prices at 0 here. `createGateway` refuses a
+ * route to such a model, so that cannot happen to a call made through the
+ * gateway. A direct caller has to check the sheet itself.
  */
 export function computeCost(
   model: string,
@@ -228,6 +245,17 @@ export function createGateway(deps: GatewayDeps) {
   const cacheMinPrefix = config.cacheMinPrefixTokens ?? DEFAULT_CACHE_MIN_PREFIX_TOKENS;
   const zeroReadAlertAfter = config.zeroReadAlertAfterNCalls ?? DEFAULT_ZERO_READ_ALERT_AFTER;
   const zeroReadStreak = new Map<Stage, number>();
+
+  // A model with no price would cost 0 in telemetry, so the spend guard would
+  // never see what it spends. Refuse the config before a single call is made.
+  const unpriced = Object.entries(config.routing)
+    .filter(([, route]) => !Object.hasOwn(pricing, route.model))
+    .map(([stage, route]) => `"${stage}" (${route.model})`);
+  if (unpriced.length > 0) {
+    throw new Error(
+      `no price on the sheet for the model behind ${unpriced.join(', ')}; add it to config.pricing`,
+    );
+  }
 
   async function run<T = unknown>(req: StageRequest): Promise<StageResult<T>> {
     const route = config.routing[req.stage];
@@ -295,6 +323,7 @@ export function createGateway(deps: GatewayDeps) {
 
     const u = res.usage;
     const cacheRead = u.cache_read_input_tokens ?? 0;
+    const cacheWrite = u.cache_creation_input_tokens ?? 0;
     const telemetry: Telemetry = {
       stage: req.stage,
       model: route.model,
@@ -302,8 +331,9 @@ export function createGateway(deps: GatewayDeps) {
       inputTokens: u.input_tokens,
       outputTokens: u.output_tokens,
       cacheReadTokens: cacheRead,
-      cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
-      costUsd: computeCost(route.model, u, pricing, route.batch === true),
+      cacheWriteTokens: cacheWrite,
+      // Always the full rate: the call above is an ordinary one, never a batch job.
+      costUsd: computeCost(route.model, u, pricing),
       ms,
     };
     await deps.onTelemetry?.(telemetry);
@@ -312,8 +342,14 @@ export function createGateway(deps: GatewayDeps) {
     // Repeated same-stage calls that read NOTHING from cache mean a silent
     // invalidator changed the prefix: every call re-pays the full write price
     // instead of the ~10x-cheaper read. One miss is noise; a STREAK is a bug.
-    // Only meaningful once the prefix is large enough to be cacheable at all.
-    const cacheable = !!req.transcript || telemetry.inputTokens > cacheMinPrefix;
+    // Only meaningful once the prompt is large enough to be cacheable at all.
+    //
+    // That size is judged from the WHOLE prompt. `input_tokens` counts only the
+    // uncached part: on a miss the prefix is reported as cache-write tokens, so a
+    // big prefix that is re-written on every call (the exact failure this alarm
+    // exists for) can sit next to a tiny `input_tokens`.
+    const promptTokens = u.input_tokens + cacheRead + cacheWrite;
+    const cacheable = !!req.transcript || promptTokens > cacheMinPrefix;
     if (cacheable) {
       const streak = cacheRead === 0 ? (zeroReadStreak.get(req.stage) ?? 0) + 1 : 0;
       zeroReadStreak.set(req.stage, streak);

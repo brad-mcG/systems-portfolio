@@ -104,7 +104,7 @@ describe('routing', () => {
 describe('spend guard', () => {
   const config: GatewayConfig = {
     routing: {
-      background: { model: 'claude-haiku-4-5', batch: true },
+      background: { model: 'claude-haiku-4-5' },
       interactive: { model: 'claude-opus-4-8' },
     },
     nonInteractiveStages: ['background'],
@@ -171,6 +171,87 @@ describe('zero-cache-read alarm', () => {
     await gw.run({ stage: 'summarize', system: 's', varying: 'v' }); // miss (streak 1)
     expect(alarms).toHaveLength(0);
   });
+
+  it('fires when a large prefix is re-written on every call, even though input_tokens is tiny', async () => {
+    // What a silent invalidator looks like in real usage numbers: the 50k-token
+    // prefix is written to cache again on each call and never read back, and the
+    // only uncached tokens are the short per-call tail.
+    const alarms: string[] = [];
+    const { client } = fakeClient({
+      input_tokens: 300,
+      cache_creation_input_tokens: 50_000,
+      cache_read_input_tokens: 0,
+    });
+    const config: GatewayConfig = {
+      routing: { summarize: { model: 'claude-opus-4-8' } },
+      spend: { monthlyCeilingUsd: 1_000 },
+      cacheMinPrefixTokens: 4096,
+      zeroReadAlertAfterNCalls: 2,
+    };
+    const gw = createGateway({ client, config, onAlarm: (m) => void alarms.push(m) });
+
+    await gw.run({ stage: 'summarize', system: 's', varying: 'v' });
+    await gw.run({ stage: 'summarize', system: 's', varying: 'v' });
+    expect(alarms).toHaveLength(1);
+  });
+
+  it('stays quiet when the whole prompt is too small to cache', async () => {
+    const alarms: string[] = [];
+    const { client } = fakeClient({ input_tokens: 800, cache_read_input_tokens: 0 });
+    const config: GatewayConfig = {
+      routing: { classify: { model: 'claude-haiku-4-5' } },
+      spend: { monthlyCeilingUsd: 1_000 },
+      cacheMinPrefixTokens: 4096,
+      zeroReadAlertAfterNCalls: 2,
+    };
+    const gw = createGateway({ client, config, onAlarm: (m) => void alarms.push(m) });
+
+    for (let i = 0; i < 5; i++) await gw.run({ stage: 'classify', system: 's', varying: 'v' });
+    expect(alarms).toHaveLength(0);
+  });
+});
+
+describe('pricing the calls the gateway makes', () => {
+  it('prices a background stage at the full rate, because the call it makes is an ordinary one', async () => {
+    const seen: Telemetry[] = [];
+    const { client } = fakeClient({ input_tokens: 1_000_000 });
+    const gw = createGateway({
+      client,
+      config: exampleConfig,
+      onTelemetry: (t) => void seen.push(t),
+    });
+    // `classify` is the example config's non-interactive stage, on the smallest model.
+    await gw.run({ stage: 'classify', system: 's', varying: 'v' });
+    // 1M input tokens at $1 per MTok. Half of that would be the batch rate, which
+    // only applies to work sent through the vendor's separate batch endpoint.
+    expect(seen[0].costUsd).toBeCloseTo(1, 10);
+  });
+
+  it('refuses a route to a model with no price, before any call is made', () => {
+    const { client, calls } = fakeClient({});
+    const config: GatewayConfig = {
+      routing: {
+        summarize: { model: 'claude-opus-4-8' },
+        triage: { model: 'not-on-the-sheet' },
+      },
+      spend: { monthlyCeilingUsd: 100 },
+    };
+    // Priced at 0, this stage would spend without the spend guard ever seeing it.
+    expect(() => createGateway({ client, config })).toThrow(
+      'no price on the sheet for the model behind "triage" (not-on-the-sheet)',
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it('accepts that route once the caller supplies a price for the model', () => {
+    const { client } = fakeClient({});
+    const config: GatewayConfig = {
+      routing: { triage: { model: 'not-on-the-sheet' } },
+      spend: { monthlyCeilingUsd: 100 },
+      pricing: { 'not-on-the-sheet': { in: 2, out: 10, cacheRead: 0.2, cacheWrite: 2.5 } },
+    };
+    expect(() => createGateway({ client, config })).not.toThrow();
+  });
 });
 
 describe('computeCost', () => {
@@ -185,12 +266,12 @@ describe('computeCost', () => {
     expect(computeCost('claude-opus-4-8', u)).toBeCloseTo(36.75, 5);
   });
 
-  it('applies the batch discount', () => {
+  it('applies the batch discount when asked, for usage that came back from a batch job', () => {
     const u: Usage = { input_tokens: 1_000_000, output_tokens: 0 };
     expect(computeCost('claude-haiku-4-5', u, DEFAULT_PRICING, true)).toBeCloseTo(1 * BATCH_DISCOUNT, 5);
   });
 
-  it('returns 0 for an unknown model', () => {
+  it('returns 0 for a model that is not on the sheet (createGateway refuses such a route)', () => {
     expect(computeCost('made-up', { input_tokens: 9, output_tokens: 9 })).toBe(0);
   });
 });
