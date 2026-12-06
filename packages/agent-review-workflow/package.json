@@ -2,7 +2,7 @@
   "name": "@portfolio/agent-review-workflow",
   "version": "1.0.0",
   "private": true,
-  "description": "A reusable adversarial multi-agent code-review harness: parallel per-lens review, skeptic verification, root-cause fix, looped until two clean rounds — around an injectable runAgent seam.",
+  "description": "A reusable adversarial multi-agent code-review harness: parallel per-lens review, skeptic verification, root-cause fix and a re-check of every reported fix, looped until two clean rounds, around an injectable runAgent seam.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
