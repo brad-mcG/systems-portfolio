@@ -2,7 +2,7 @@
   "name": "@portfolio/decimal-money",
   "version": "1.0.0",
   "private": true,
-  "description": "Half-up decimal rounding that corrects IEEE-754 boundary bias, so a column of money fields never drifts a cent low.",
+  "description": "Half-up decimal rounding that corrects the most common IEEE-754 boundary error, so a column of money fields is less likely to drift a cent low.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
