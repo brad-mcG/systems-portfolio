@@ -31,6 +31,7 @@ describe('validateUrl', () => {
       '127.0.0.1',
       '0.0.0.0',
       '100.64.0.1',
+      '192.0.0.1',
       '198.18.0.1',
       '255.255.255.255',
     ];
@@ -41,7 +42,9 @@ describe('validateUrl', () => {
   });
 
   it('still accepts public addresses that merely look adjacent to private ones', () => {
-    for (const h of ['172.15.0.1', '172.32.0.1', '11.0.0.1', '169.253.0.1', '100.63.0.1']) {
+    // 192.0.78.1 sits outside 192.0.0.0/24. An earlier check blocked all of
+    // 192.0.x.x, which is mostly ordinary public address space.
+    for (const h of ['172.15.0.1', '172.32.0.1', '11.0.0.1', '169.253.0.1', '100.63.0.1', '192.0.78.1']) {
       expect(validateUrl('http://' + h + '/').ok, h).toBe(true);
     }
   });
@@ -52,6 +55,22 @@ describe('validateUrl', () => {
       expect(v.ok, h).toBe(false);
       if (!v.ok) expect(v.reason).toBe('loopback_hostname');
     }
+  });
+
+  it('rejects a loopback hostname written with a trailing dot', () => {
+    // "localhost." is the same name to a resolver as "localhost".
+    for (const h of ['localhost.', 'api.localhost.', 'printer.local.', 'db.internal.']) {
+      const v = validateUrl('http://' + h + '/');
+      expect(v.ok, h).toBe(false);
+      if (!v.ok) expect(v.reason).toBe('loopback_hostname');
+    }
+  });
+
+  it('KNOWN LIMIT: does not resolve DNS, so a public name that points at a private address passes', () => {
+    // nip.io answers a name of this form with the address written inside it, so
+    // this hostname resolves to the cloud metadata address. Nothing here looks
+    // it up. The README says what closing this gap needs.
+    expect(validateUrl('http://169.254.169.254.nip.io/latest/meta-data/').ok).toBe(true);
   });
 
   it('rejects ipv6 loopback, unique-local and link-local', () => {

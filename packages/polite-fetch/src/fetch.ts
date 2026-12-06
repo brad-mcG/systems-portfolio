@@ -36,7 +36,16 @@ export type FetchLike = (
 
 export interface PoliteFetchOptions {
   userAgent: string;
+  /** Gap between requests to one host. Not used when `limiter` is passed. */
   minIntervalMs?: number;
+  /**
+   * Pacing needs memory that outlives one call. Create ONE `HostRateLimiter` and
+   * pass it to every call that should be paced together. Without it each call
+   * makes a private limiter, which can only space out its own redirect hops:
+   * two separate calls to the same host are then not paced against each other.
+   * Retries never take a slot. They are spaced by backoff.
+   */
+  limiter?: HostRateLimiter;
   maxRedirects?: number;
   maxBytes?: number;
   maxRetries?: number;
@@ -128,7 +137,10 @@ export async function politeFetch(
     random = Math.random,
   } = opts;
 
-  const limiter = minIntervalMs > 0 ? new HostRateLimiter(minIntervalMs, clock) : null;
+  // A limiter made here dies with this call, so it only paces this call's own
+  // redirect hops. Pacing across calls needs the caller's shared `opts.limiter`.
+  const limiter =
+    opts.limiter ?? (minIntervalMs > 0 ? new HostRateLimiter(minIntervalMs, clock) : null);
   const hops: string[] = [];
   let current = target;
 
@@ -138,6 +150,9 @@ export async function politeFetch(
       throw new FetchError({ kind: 'blocked', reason: verdict.reason, detail: verdict.detail });
     }
     hops.push(verdict.url);
+    // One slot per hop. Retries below are spaced by their jittered backoff alone:
+    // making them wait for the next slot as well would pin every retry to the
+    // same fixed offset and cancel the jitter.
     if (limiter) await limiter.acquire(verdict.host);
 
     let res: Awaited<ReturnType<FetchLike>> | null = null;

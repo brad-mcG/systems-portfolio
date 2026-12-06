@@ -4,6 +4,16 @@
  * The point of this module is not the allowlist of private ranges (everyone has
  * one). It is that the check has to run on EVERY hop of a redirect chain, not
  * just the URL you were handed. See `fetch.ts`.
+ *
+ * What it does NOT do: resolve DNS. It reads the URL text and nothing else. A
+ * hostname whose DNS record points at a private address (an attacker's own
+ * domain with an A record of 169.254.169.254, or a wildcard DNS name such as
+ * 169.254.169.254.nip.io) passes this check, and the request then goes to the
+ * private address. Closing that needs a resolve step: look the name up, run
+ * every address it returns through the same range checks, then connect to the
+ * checked address itself, so the HTTP client cannot look the name up a second
+ * time and get a different answer. That belongs in the connection layer, below
+ * the `fetch` this package is handed. See the README.
  */
 
 export type RejectReason =
@@ -35,11 +45,11 @@ function ipv4Octets(host: string): [number, number, number, number] | null {
 
 /**
  * Reserved IPv4 space we refuse to crawl. Beyond the obvious RFC1918 ranges,
- * 169.254.0.0/16 is the one that actually matters in production: it is where
+ * 169.254.0.0/16 is the one that actually matters in practice: it is where
  * cloud instance-metadata services live, and it is the usual target of an SSRF.
  */
 function isReservedIpv4(o: [number, number, number, number]): boolean {
-  const [a, b] = o;
+  const [a, b, c] = o;
   if (a === 0) return true;                      // 0.0.0.0/8   this network
   if (a === 10) return true;                     // 10/8        private
   if (a === 127) return true;                    // 127/8       loopback
@@ -47,7 +57,7 @@ function isReservedIpv4(o: [number, number, number, number]): boolean {
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12 private
   if (a === 192 && b === 168) return true;       // 192.168/16  private
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10 CGNAT
-  if (a === 192 && b === 0) return true;         // 192.0.0/24  IETF protocol assignments
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0/24 IETF protocol assignments
   if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15 benchmarking
   if (a >= 224) return true;                     // multicast + reserved + broadcast
   return false;
@@ -93,7 +103,9 @@ export function validateUrl(raw: string): UrlVerdict {
     return { ok: false, reason: 'credentials_in_url', detail: u.host };
   }
 
-  const host = u.hostname.toLowerCase();
+  // A trailing dot names the same host ("localhost." resolves like "localhost"),
+  // so drop it before matching, or the dotted spelling walks past the name check.
+  const host = u.hostname.toLowerCase().replace(/\.+$/, '');
   if (LOOPBACK_NAMES.test(host)) {
     return { ok: false, reason: 'loopback_hostname', detail: host };
   }

@@ -1,6 +1,13 @@
 /**
  * Per-host pacing. Politeness is per-origin: one slow site should not throttle
  * every other source in the crawl, and a global limiter would do exactly that.
+ *
+ * A limiter only knows about requests that went through that one instance. To
+ * pace a whole crawl, make one and share it (see `PoliteFetchOptions.limiter`).
+ *
+ * Known limit: one map entry per host, never evicted. That is fine for a crawl
+ * over a known list of sources. A crawl across millions of hosts would need to
+ * sweep the entries whose slot is already in the past.
  */
 
 export interface Clock {

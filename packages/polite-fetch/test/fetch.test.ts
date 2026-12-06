@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { politeFetch, FetchError, type FetchLike } from '../src/fetch.js';
-import type { Clock } from '../src/rate-limit.js';
+import { HostRateLimiter, type Clock } from '../src/rate-limit.js';
 
 /** A clock that never really sleeps, but records how long it was asked to. */
 function testClock(): Clock & { slept: number[]; t: number } {
@@ -180,16 +180,86 @@ describe('politeFetch', () => {
     expect((err as FetchError).failure).toMatchObject({ kind: 'network', detail: 'ECONNRESET' });
   });
 
-  it('paces requests per host rather than globally', async () => {
+  it('paces separate calls to one host when they share a limiter', async () => {
+    const clock = testClock();
+    const limiter = new HostRateLimiter(1000, clock);
+    const { impl, calls } = scripted([{ status: 200, body: 'a' }]);
+    const opts = { userAgent: 'x', limiter, fetchImpl: impl, clock };
+
+    await politeFetch('https://a.example.com/1', opts);
+    expect(clock.slept).toEqual([]); // the first request to a host starts at once
+    await politeFetch('https://a.example.com/2', opts);
+    expect(clock.slept).toEqual([1000]); // the second waits out the interval
+    await politeFetch('https://b.example.com/', opts);
+    expect(clock.slept).toEqual([1000]); // another host is not held up by the first
+    expect(calls).toHaveLength(3);
+  });
+
+  it('does not pace separate calls that do not share a limiter', async () => {
+    // The documented default. A limiter made inside one call cannot see the next
+    // call, so this pins the limit the README warns about.
     const clock = testClock();
     const { impl } = scripted([{ status: 200, body: 'a' }]);
-    await politeFetch('https://a.example.com/', {
+    const opts = { userAgent: 'x', minIntervalMs: 1000, fetchImpl: impl, clock };
+
+    await politeFetch('https://a.example.com/1', opts);
+    await politeFetch('https://a.example.com/2', opts);
+    expect(clock.slept).toEqual([]);
+  });
+
+  it('paces the redirect hops of a single call even without a shared limiter', async () => {
+    const clock = testClock();
+    const { impl } = scripted([
+      { status: 302, headers: { location: 'https://a.example.com/final' } },
+      { status: 200, body: 'arrived' },
+    ]);
+    await politeFetch('https://a.example.com/start', {
       userAgent: 'x',
       minIntervalMs: 1000,
       fetchImpl: impl,
       clock,
     });
-    // A fresh host starts immediately; nothing was waited on.
-    expect(clock.slept).toEqual([]);
+    expect(clock.slept).toEqual([1000]); // the second hop to the same host waits
+  });
+
+  it('spaces a retry by its jittered backoff alone, without a limiter slot', async () => {
+    // The documented exception to pacing. If a retry also had to wait for the
+    // next 1000 ms slot, every worker that hit the same 503 would retry at the
+    // same fixed offset and the jitter would do nothing.
+    const retryDelayFor = async (jitter: number) => {
+      const clock = testClock();
+      const { impl, calls } = scripted([{ status: 503 }, { status: 200, body: 'ok now' }]);
+      await politeFetch('https://a.example.com/', {
+        userAgent: 'x',
+        limiter: new HostRateLimiter(1000, clock),
+        fetchImpl: impl,
+        clock,
+        baseBackoffMs: 500,
+        random: () => jitter,
+      });
+      expect(calls).toHaveLength(2);
+      return clock.slept;
+    };
+    expect(await retryDelayFor(0.2)).toEqual([100]); // 0.2 x 500 ms
+    expect(await retryDelayFor(0.8)).toEqual([400]); // 0.8 x 500 ms: the jitter survives
+  });
+});
+
+describe('HostRateLimiter', () => {
+  it('queues concurrent callers for one host and lets other hosts through', async () => {
+    // Time stands still in this clock, so the waits show the queue itself.
+    const waits: number[] = [];
+    const frozen: Clock = { now: () => 0, sleep: async (ms) => void waits.push(ms) };
+    const limiter = new HostRateLimiter(1000, frozen);
+
+    await Promise.all([
+      limiter.acquire('a.example.com'),
+      limiter.acquire('a.example.com'),
+      limiter.acquire('a.example.com'),
+      limiter.acquire('b.example.com'),
+    ]);
+    // The first caller for each host goes at once. The second and third callers
+    // for the same host each get the next slot.
+    expect(waits).toEqual([1000, 2000]);
   });
 });
